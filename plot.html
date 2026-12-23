@@ -29,7 +29,7 @@
   td { word-break: break-word; }
   @media (max-width: 800px) {
     main { flex-direction: column; }
-    #map { flex: 0 0 55vh; }
+    #map { flex: 0 0 55vh; min-height: 0; }
     #panel { border-left: 0; border-top: 1px solid #d8dbe0; }
   }
 </style>
@@ -154,21 +154,28 @@
   }
   function esc(s) { return s.replace(/'/g, "''"); }
 
+  // Two villages of one tahasil can share a name: the plot at the saved location, else the nearest.
+  function pick(fs) {
+    if (!ll || fs.length < 2) return fs[0] || null;
+    var lat = ll[0], lng = ll[1], best = fs[0], bestD = Infinity;
+    for (var i = 0; i < fs.length; i++) {
+      if (inGeom(lng, lat, fs[i].geometry)) return fs[i];
+      var c = insidePoint(fs[i].geometry), d = c ? Math.pow(c[0] - lng, 2) + Math.pow(c[1] - lat, 2) : Infinity;
+      if (d < bestD) { bestD = d; best = fs[i]; }
+    }
+    return best;
+  }
   function findFeature() {
+    var failed = null;
     var step = (v && p)
-      ? wfs({ CQL_FILTER: "revenue_plot='" + esc(p) + "' AND revenue_village_name='" + esc(v) + "'" }).catch(function () { return []; })
+      ? wfs({ CQL_FILTER: "revenue_plot='" + esc(p) + "' AND revenue_village_name='" + esc(v) + "'" })
+          .catch(function (e) { failed = e; return []; })
       : Promise.resolve([]);
     return step.then(function (fs) {
-      if (fs.length) return fs[0];
-      if (!ll) return null;
+      if (fs.length) return pick(fs);
+      if (!ll) { if (failed) throw failed; return null; }     // no answer is not "not found"
       var lat = ll[0], lng = ll[1], d = 0.0002;
-      return wfs({ bbox: [lng - d, lat - d, lng + d, lat + d].join(",") + ",EPSG:4326" })
-        .catch(function () { return []; })
-        .then(function (bf) {
-          if (!bf.length) return null;
-          for (var i = 0; i < bf.length; i++) if (inGeom(lng, lat, bf[i].geometry)) return bf[i];
-          return bf[0];
-        });
+      return wfs({ bbox: [lng - d, lat - d, lng + d, lat + d].join(",") + ",EPSG:4326" }).then(pick);
     });
   }
 
@@ -219,10 +226,14 @@
     a.hidden = false;
   }
 
+  function savedPlace() {
+    if (ll) { gmaps(ll[0], ll[1]); L.circleMarker(ll, { radius: 8, color: "#ffeb3b", weight: 3 }).addTo(map); }
+  }
+
   findFeature().then(function (f) {
     if (!f) {
       setStatus("This plot was not found on the 4kgeo map." + (ll ? " The map is centred on the saved location." : ""), true);
-      if (ll) { gmaps(ll[0], ll[1]); L.circleMarker(ll, { radius: 8, color: "#ffeb3b", weight: 3 }).addTo(map); }
+      savedPlace();
       return;
     }
     var props = f.properties || {};
@@ -242,6 +253,7 @@
     }).catch(function () { statusEl.hidden = false; setStatus(note + "Details not available from 4kgeo right now.", true); });
   }).catch(function () {
     setStatus("Could not reach the 4kgeo map right now. Please try again later.", true);
+    savedPlace();
   });
 })();
 </script>
